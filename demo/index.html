@@ -447,7 +447,7 @@ footer { padding-top: 24px; padding-bottom: 32px; }
         <label class="sr" for="text">Text to tokenize</label>
         <textarea id="text" spellcheck="false"></textarea>
         <div class="samples" id="samples" role="group" aria-label="Sample texts"></div>
-        <div class="strip" id="strip" aria-live="polite"></div>
+        <div class="strip" id="strip" aria-live="polite">Loading the GPT-4o vocabulary&hellip;</div>
         <p class="inspect" id="inspect">Point at a token to see its id.</p>
         <div class="plate-foot">
           <label><button class="toggle" id="cut-toggle" type="button" role="switch" aria-checked="false" aria-label="Show chunks"></button> Cut into chunks of</label>
@@ -589,8 +589,8 @@ tok.chunk(report, max_tokens=<span class="s">512</span>)  <span class="c"># slic
   <div class="foot">
     <div class="col rise"><b>Project</b><a href="https://github.com/zainulwahaj/tokforge">Source</a><a href="https://pypi.org/project/tokforge/">PyPI package</a><a href="https://github.com/zainulwahaj/tokforge/releases">Releases</a></div>
     <div class="col rise"><b>Read</b><a href="https://github.com/zainulwahaj/tokforge#readme">README</a><a href="https://github.com/zainulwahaj/tokforge/blob/main/PERFORMANCE.md">Benchmarks</a><a href="https://github.com/zainulwahaj/tokforge/tree/main/demo">This page's source</a></div>
-    <div class="col rise"><b>Author</b><a href="https://zainulwahaj.dev">zainulwahaj.dev</a><a href="https://github.com/zainulwahaj">GitHub profile</a><a href="https://linkedin.com/in/zain-ul-wahaj">LinkedIn</a></div>
-    <div class="who rise"><b>Built by Syed Zain-ul-Wahaj in Islamabad.</b><span>MIT or Apache-2.0. The demo runs the released 0.1.0 core on a small VPS, 60 KB of text per request.</span></div>
+    <div class="col rise"><b>Author</b><a href="https://zainulwahaj.pages.dev">zainulwahaj.pages.dev</a><a href="https://github.com/zainulwahaj">GitHub profile</a><a href="https://linkedin.com/in/zain-ul-wahaj">LinkedIn</a></div>
+    <div class="who rise"><b>Built by Syed Zain-ul-Wahaj in Islamabad.</b><span>MIT or Apache-2.0. The demo runs the same Rust core in your browser. Your text stays on this page.</span></div>
   </div>
   <div class="last"><span>&copy; 2026 Syed Zain-ul-Wahaj</span><a class="block block-dark" href="#top">Back to top</a></div>
 </footer>
@@ -670,16 +670,34 @@ let cuts = null;
 let seq = 0;
 const text = $("text");
 
-async function api(e, op, body) {
-  const res = await fetch(`/api/${e}/v1/${op}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  const data = await res.json().catch(() => null);
-  if (!res.ok) {
-    throw new Error(res.status === 503 ? "The demo server is busy. Try again in a second."
-      : res.status === 413 ? "That text is over the demo's request limit."
-      : (data && data.error && data.error.message) || `Request failed (${res.status}).`);
-  }
-  return data;
+/* The engine runs in a worker, compiled to WebAssembly. Nothing typed here is sent anywhere. */
+const worker = new Worker("worker.js");
+const waiting = new Map();
+let calls = 0;
+worker.onmessage = ({ data }) => {
+  const { done, fail } = waiting.get(data.id);
+  waiting.delete(data.id);
+  if (data.error) fail(new Error(data.error)); else done(data.reply);
+};
+worker.onerror = () => {
+  for (const { fail } of waiting.values()) fail(new Error("The tokenizer could not start in this browser."));
+  waiting.clear();
+};
+/* The engine's own answers for the text the page opens with, so it is there before the
+   vocabularies have loaded. */
+const OPENING = {
+  encode: { o200k_base: { encoding: {"ids":[13225,591,158256,13,185715,8299,66746,55884,177519,979,28428,788,100793,14681,628,64593,1670,141691,11,13590,3423,19740,3443,259,72627,1492,566,1309,4150,30732,20290,7539,7725,13],"offsets":[[0,5],[5,10],[10,17],[17,18],[18,29],[29,34],[34,43],[43,46],[46,52],[52,55],[55,61],[61,64],[64,71],[71,80],[80,83],[83,102],[102,105],[105,113],[113,114],[114,118],[118,121],[121,124],[124,127],[127,129],[129,135],[135,139],[139,142],[142,147],[147,151],[151,157],[157,164],[164,172],[172,180],[180,181]]} } },
+  count: { cl100k_base: { count: 59 }, gpt2: { count: 84 } },
+};
+function api(encoding, operation, body) {
+  const known = OPENING[operation]?.[encoding];
+  if (known && body.text === SAMPLES["Urdu and more"]) return Promise.resolve(known);
+  return new Promise((done, fail) => {
+    waiting.set(++calls, { done, fail });
+    worker.postMessage({ id: calls, encoding, operation, ...body });
+  });
 }
+for (const e of ENC) api(e.id, "count", { text: "" }).catch(() => {});
 
 function pieces(src, encoding) {
   const bytes = utf8.encode(src);
@@ -763,18 +781,24 @@ async function update() {
   const cutting = $("cut-toggle").getAttribute("aria-checked") === "true";
   const budget = Math.max(1, parseInt($("budget").value, 10) || 1);
   try {
-    const rest = ENC.filter((e) => e.id !== enc).map((e) => api(e.id, "count", { text: src }).then((d) => [e.id, d.count]));
-    const chunkReq = cutting ? api(enc, "chunk", { text: src, max_tokens: budget }) : Promise.resolve(null);
-    const main = await api(enc, "encode", { text: src });
-    const [others, ch] = await Promise.all([Promise.all(rest), chunkReq]);
+    const [main, ch] = await Promise.all([
+      api(enc, "encode", { text: src }),
+      cutting ? api(enc, "chunk", { text: src, max_tokens: budget }) : null,
+    ]);
     if (id !== seq) return;
-    counts = Object.fromEntries(others);
-    counts[enc] = main.encoding.ids.length;
+    counts = { [enc]: main.encoding.ids.length };
     last = { text: src, encoding: main.encoding };
     cuts = ch ? ch.chunks : null;
     $("count").textContent = fmt(counts[enc]);
     $("inspect").textContent = cuts ? `${fmt(cuts.length)} ${cuts.length === 1 ? "chunk" : "chunks"} of at most ${fmt(budget)} tokens, cut at the strongest boundary that still fills half the budget.` : "Point at a token to see its id.";
     renderCompare(); renderStrip();
+    // the other two fill in as their vocabularies arrive
+    for (const e of ENC.filter((x) => x.id !== enc)) {
+      const { count } = await api(e.id, "count", { text: src });
+      if (id !== seq) return;
+      counts[e.id] = count;
+      renderCompare();
+    }
   } catch (err) {
     if (id !== seq) return;
     $("strip").innerHTML = `<p class="error">${esc(err.message)}</p>`;

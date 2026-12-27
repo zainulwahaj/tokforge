@@ -1,0 +1,6 @@
+[build]
+target = "wasm32-unknown-unknown"
+
+# There is no operating system to ask for randomness; see src/lib.rs.
+[target.wasm32-unknown-unknown]
+rustflags = ['--cfg', 'getrandom_backend="custom"']
