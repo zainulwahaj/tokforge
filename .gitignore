@@ -1,4 +1,7 @@
 /target/
+/demo/dist/
+/demo/wasm/target/
+.wrangler/
 /.setup/
 *.log
 .env

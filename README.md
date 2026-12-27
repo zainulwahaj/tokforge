@@ -5,9 +5,10 @@ GPT-2, GPT-4 (`cl100k_base`), GPT-4o (`o200k_base`) and Qwen2 tokenizers run on 
 core written from scratch. Any other Hugging Face `tokenizer.json` (BERT, XLM-R, ...) runs on the
 Hugging Face `tokenizers` library, which the project also uses as its correctness reference.
 
-Try it in the browser at <https://tokforge.clairoai.tech>: paste text, compare token counts across
-the three GPT encodings, see where each token starts and ends, and split the text to a token budget.
-The page and its server setup are in [`demo/`](demo/).
+Try it at <https://tokforge.pages.dev>: paste text, compare token counts across the three GPT
+encodings, see where each token starts and ends, and split the text to a token budget. The page runs
+the Rust core in your browser as WebAssembly, so the text you paste is not sent anywhere.
+[`demo/build.mjs`](demo/build.mjs) builds it.
 
 ## Speed
 
